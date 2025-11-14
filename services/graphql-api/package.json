@@ -15,7 +15,9 @@
     "graphql-ws": "^5.12.1",
     "ws": "^8.13.0",
     "uuid": "^9.0.0",
-    "cors": "^2.8.5"
+    "cors": "^2.8.5",
+    "jsonwebtoken": "^9.0.2",
+    "dotenv": "^16.4.5"
   },
   "devDependencies": {
     "nodemon": "^2.0.22"

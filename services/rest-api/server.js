@@ -5,6 +5,7 @@ const rateLimit = require('express-rate-limit');
 const userRoutes = require('./routes/users');
 const { errorHandler } = require('./middleware/errorHandler');
 
+// Pastikan dotenv ada di sini
 require('dotenv').config();
 
 const app = express();
@@ -35,8 +36,6 @@ app.get('/health', (req, res) => {
 });
 
 // Routes
-// Ganti /api/users menjadi /api
-// Rute spesifik (auth dan users) akan ditangani di dalam file users.js
 app.use('/api', userRoutes);
 
 // Error handling middleware

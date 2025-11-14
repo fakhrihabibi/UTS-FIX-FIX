@@ -30,9 +30,11 @@ services:
     environment:
       - PORT=4000
       - NODE_ENV=development
+      - PUBLIC_KEY_PATH=./keys/id_rsa_pub.pem  # <-- PASTIKAN INI ADA
     volumes:
       - ./services/graphql-api:/app
       - /app/node_modules
+      - ./keys:/app/keys                    # <-- PASTIKAN INI ADA
     command: npm run dev
     networks:
       - microservices-network

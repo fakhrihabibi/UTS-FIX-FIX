@@ -28,9 +28,12 @@ services:
     environment:
       - PORT=4000
       - NODE_ENV=development
+      - PUBLIC_KEY_PATH=./keys/id_rsa_pub.pem  # <-- TAMBAHKAN INI
     volumes:
       - ./services/graphql-api:/app
       - /app/node_modules
+      - ./keys:/app/keys                    # <-- TAMBAHKAN INI
+    command: npm run dev
     networks:
       - microservices-network
 
@@ -44,9 +47,7 @@ services:
       - REST_API_URL=http://rest-api:3001
       - GRAPHQL_API_URL=http://graphql-api:4000
       - NODE_ENV=development
-      - USER_SERVICE_PUBLIC_KEY_URL=http://rest-api:3001/api/auth/public-key
-    depends_on:
-      - rest-api
+      - USER_SERVICE_PUBLIC_KEY_URL=http://rest-api:3001/api/auth/public-keyA
       - graphql-api
     volumes:
       - ./api-gateway:/app

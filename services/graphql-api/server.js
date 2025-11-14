@@ -3,23 +3,35 @@ const { ApolloServer } = require('apollo-server-express');
 const { PubSub } = require('graphql-subscriptions');
 const { v4: uuidv4 } = require('uuid');
 const cors = require('cors');
+const http = require('http');
+const { WebSocketServer } = require('ws');
+const { useServer } = require('graphql-ws/lib/use/ws');
+const { makeExecutableSchema } = require('@graphql-tools/schema');
+const { ApolloServerPluginDrainHttpServer } = require('apollo-server-core');
 
-// --- Import Baru untuk Subscriptions ---
-const http = require('http'); // 1. Import http
-const { WebSocketServer } = require('ws'); // 2. Import WebSocketServer
-const { useServer } = require('graphql-ws/lib/use/ws'); // 3. Import useServer
-const { makeExecutableSchema } = require('@graphql-tools/schema'); // 4. Untuk menggabungkan typeDefs dan resolvers
-const { ApolloServerPluginDrainHttpServer } = require('apollo-server-core'); // 5. Untuk graceful shutdown
+// --- Import Baru untuk Auth ---
+require('dotenv').config();
+const fs = require('fs');
+const jwt = require('jsonwebtoken');
+
+// --- Baca Public Key ---
+const PUBLIC_KEY_PATH = process.env.PUBLIC_KEY_PATH;
+let JWT_PUBLIC_KEY;
+try {
+  JWT_PUBLIC_KEY = fs.readFileSync(PUBLIC_KEY_PATH, 'utf8');
+  console.log('Successfully loaded JWT public key for WS verification.');
+} catch (err) {
+  console.error('CRITICAL: Failed to read JWT public key!', err);
+  process.exit(1);
+}
+// -------------------------
 
 const app = express();
 const pubsub = new PubSub();
-
-// Event Topics untuk Subscriptions
 const TASK_ADDED = 'TASK_ADDED';
 const TASK_UPDATED = 'TASK_UPDATED';
 const TASK_DELETED = 'TASK_DELETED';
 
-// Enable CORS
 app.use(cors({
   origin: [
     'http://localhost:3000', // API Gateway
@@ -147,7 +159,18 @@ const resolvers = {
   },
 };
 
-// --- Fungsi startServer yang Diperbarui ---
+
+// --- FUNGSI BARU UNTUK VERIFIKASI TOKEN ---
+const verifyJwt = (token) => {
+  try {
+    const decoded = jwt.verify(token, JWT_PUBLIC_KEY, { algorithms: ['RS256'] });
+    return { userEmail: decoded.email, userId: decoded.id };
+  } catch (err) {
+    console.warn(`[GraphQL Auth] Invalid token: ${err.message}`);
+    return { userEmail: null, userId: null };
+  }
+};
+
 async function startServer() {
   
   // Buat schema
@@ -159,42 +182,48 @@ async function startServer() {
   // Buat WebSocket server
   const wsServer = new WebSocketServer({
     server: httpServer,
-    path: '/graphql', // Sesuaikan dengan path endpoint GraphQL Anda
+    path: '/graphql',
   });
 
   // Siapkan server cleanup
   const serverCleanup = useServer({ 
     schema,
-    // INI ADALAH PERBAIKAN PENTING UNTUK MASALAH 'GUEST'
     context: (ctx, msg, args) => {
-      const req = ctx.extra.request;
-      const userEmail = req?.headers['x-user-email'] || '';
-      const userId = req?.headers['x-user-id'] || '';
-      console.log(`[WS Context] User connected: ${userEmail || 'Guest'}`);
-      return { userEmail, userId };
+      // ctx.connectionParams adalah payload dari frontend (apollo-client)
+      const connectionParams = ctx.connectionParams || {};
+      const { authorization } = connectionParams;
+      
+      if (authorization) {
+        const token = authorization.split(' ')[1];
+        const userContext = verifyJwt(token);
+        console.log(`[WS Context] User connected: ${userContext.userEmail || 'Guest'}`);
+        return userContext;
+      }
+      
+      console.log(`[WS Context] User connected: Guest`);
+      return { userEmail: null, userId: null };
     },
   }, wsServer);
 
-  // Buat Apollo Server
+  // Apollo Server (untuk HTTP)
   const server = new ApolloServer({
     schema,
     context: ({ req }) => {
-      // Ini untuk HTTP (Query & Mutation)
-      const userEmail = req.headers['x-user-email'] || '';
-      const userId = req.headers['x-user-id'] || '';
-      return { userEmail, userId };
+      // HTTP context (dari Gateway)
+      const authHeader = req.headers['authorization'];
+      if (authHeader) {
+        const token = authHeader.split(' ')[1];
+        const userContext = verifyJwt(token);
+        console.log(`[HTTP Context] User request: ${userContext.userEmail || 'Guest'}`);
+        return userContext;
+      }
+      
+      console.log(`[HTTP Context] User request: Guest`);
+      return { userEmail: null, userId: null };
     },
     plugins: [
       ApolloServerPluginDrainHttpServer({ httpServer }),
-      {
-        async serverWillStart() {
-          return {
-            async drainServer() {
-              await serverCleanup.dispose();
-            },
-          };
-        },
-      },
+      { async serverWillStart() { return { async drainServer() { await serverCleanup.dispose(); } }; } },
       {
         requestDidStart() {
           return {
@@ -209,7 +238,6 @@ async function startServer() {
 
   await server.start();
   server.applyMiddleware({ app, path: '/graphql' });
-
   const PORT = process.env.PORT || 4000;
   
   httpServer.listen(PORT, () => {

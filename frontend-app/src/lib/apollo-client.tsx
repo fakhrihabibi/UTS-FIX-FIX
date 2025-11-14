@@ -38,7 +38,7 @@ if (typeof window !== 'undefined') {
   wsLink = new GraphQLWsLink(createClient({
     url: wsUri,
     connectionParams: () => {
-      // Kirim token saat koneksi WebSocket dibuat
+      // INI BAGIAN PENTING: Kirim token saat koneksi WebSocket dibuat
       const token = localStorage.getItem('token');
       return {
         authorization: token ? `Bearer ${token}` : '',
