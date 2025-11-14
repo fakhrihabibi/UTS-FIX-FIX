@@ -4,8 +4,20 @@ const { PubSub } = require('graphql-subscriptions');
 const { v4: uuidv4 } = require('uuid');
 const cors = require('cors');
 
+// --- Import Baru untuk Subscriptions ---
+const http = require('http'); // 1. Import http
+const { WebSocketServer } = require('ws'); // 2. Import WebSocketServer
+const { useServer } = require('graphql-ws/lib/use/ws'); // 3. Import useServer
+const { makeExecutableSchema } = require('@graphql-tools/schema'); // 4. Untuk menggabungkan typeDefs dan resolvers
+const { ApolloServerPluginDrainHttpServer } = require('apollo-server-core'); // 5. Untuk graceful shutdown
+
 const app = express();
 const pubsub = new PubSub();
+
+// Event Topics untuk Subscriptions
+const TASK_ADDED = 'TASK_ADDED';
+const TASK_UPDATED = 'TASK_UPDATED';
+const TASK_DELETED = 'TASK_DELETED';
 
 // Enable CORS
 app.use(cors({
@@ -18,206 +30,176 @@ app.use(cors({
   credentials: true
 }));
 
-// In-memory data store (replace with real database in production)
-let posts = [
+// In-memory data store
+let tasks = [
   {
     id: '1',
-    title: 'Welcome to GraphQL',
-    content: 'This is our first GraphQL post with subscriptions!',
-    author: 'GraphQL Team',
+    title: 'Setup Project Structure',
+    description: 'Create initial files and folders for microservices.',
+    status: 'COMPLETED',
+    authorEmail: 'admin@example.com',
     createdAt: new Date().toISOString(),
   },
   {
     id: '2',
-    title: 'Real-time Updates',
-    content: 'Watch this space for real-time updates using GraphQL subscriptions.',
-    author: 'Development Team',
+    title: 'Implement JWT Authentication',
+    description: 'Add login/register to User service and verification in Gateway.',
+    status: 'IN_PROGRESS',
+    authorEmail: 'dev@example.com',
     createdAt: new Date().toISOString(),
   }
 ];
 
-let comments = [
-  {
-    id: '1',
-    postId: '1',
-    content: 'Great introduction to GraphQL!',
-    author: 'John Doe',
-    createdAt: new Date().toISOString(),
-  }
-];
-
-// GraphQL type definitions
+// GraphQL type definitions (Schema)
 const typeDefs = `
-  type Post {
+  enum TaskStatus {
+    PENDING
+    IN_PROGRESS
+    COMPLETED
+  }
+  type Task {
     id: ID!
     title: String!
-    content: String!
-    author: String!
-    createdAt: String!
-    comments: [Comment!]!
-  }
-
-  type Comment {
-    id: ID!
-    postId: ID!
-    content: String!
-    author: String!
+    description: String!
+    status: TaskStatus!
+    authorEmail: String!
     createdAt: String!
   }
-
   type Query {
-    posts: [Post!]!
-    post(id: ID!): Post
-    comments(postId: ID!): [Comment!]!
+    tasks: [Task!]!
+    task(id: ID!): Task
   }
-
   type Mutation {
-    createPost(title: String!, content: String!, author: String!): Post!
-    updatePost(id: ID!, title: String, content: String): Post!
-    deletePost(id: ID!): Boolean!
-    createComment(postId: ID!, content: String!, author: String!): Comment!
-    deleteComment(id: ID!): Boolean!
+    createTask(title: String!, description: String!): Task!
+    updateTaskStatus(id: ID!, status: TaskStatus!): Task
+    deleteTask(id: ID!): Boolean!
   }
-
   type Subscription {
-    postAdded: Post!
-    commentAdded: Comment!
-    postUpdated: Post!
-    postDeleted: ID!
+    taskAdded: Task!
+    taskUpdated: Task!
+    taskDeleted: ID!
   }
 `;
 
 // GraphQL resolvers
 const resolvers = {
   Query: {
-    posts: () => posts,
-    post: (_, { id }) => posts.find(post => post.id === id),
-    comments: (_, { postId }) => comments.filter(comment => comment.postId === postId),
+    tasks: () => tasks,
+    task: (_, { id }) => tasks.find(task => task.id === id),
   },
-
-  Post: {
-    comments: (parent) => comments.filter(comment => comment.postId === parent.id),
-  },
-
   Mutation: {
-    createPost: (_, { title, content, author }) => {
-      const newPost = {
+    createTask: (_, { title, description }, context) => {
+      // Perbaikan 'Guest': Cek context.userEmail
+      if (!context.userEmail) {
+        throw new Error('Not authenticated');
+      }
+      const newTask = {
         id: uuidv4(),
         title,
-        content,
-        author,
+        description,
+        status: 'PENDING',
+        authorEmail: context.userEmail,
         createdAt: new Date().toISOString(),
       };
-      posts.push(newPost);
-      
-      // Publish to subscribers
-      pubsub.publish('POST_ADDED', { postAdded: newPost });
-      
-      return newPost;
+      tasks.push(newTask);
+      pubsub.publish(TASK_ADDED, { taskAdded: newTask });
+      return newTask;
     },
-
-    updatePost: (_, { id, title, content }) => {
-      const postIndex = posts.findIndex(post => post.id === id);
-      if (postIndex === -1) {
-        throw new Error('Post not found');
+    updateTaskStatus: (_, { id, status }, context) => {
+      if (!context.userEmail) {
+        throw new Error('Not authenticated');
       }
-
-      const updatedPost = {
-        ...posts[postIndex],
-        ...(title && { title }),
-        ...(content && { content }),
+      const taskIndex = tasks.findIndex(task => task.id === id);
+      if (taskIndex === -1) {
+        throw new Error('Task not found');
+      }
+      const updatedTask = {
+        ...tasks[taskIndex],
+        status,
       };
-
-      posts[postIndex] = updatedPost;
-      
-      // Publish to subscribers
-      pubsub.publish('POST_UPDATED', { postUpdated: updatedPost });
-      
-      return updatedPost;
+      tasks[taskIndex] = updatedTask;
+      pubsub.publish(TASK_UPDATED, { taskUpdated: updatedTask });
+      return updatedTask;
     },
-
-    deletePost: (_, { id }) => {
-      const postIndex = posts.findIndex(post => post.id === id);
-      if (postIndex === -1) {
+    deleteTask: (_, { id }, context) => {
+      if (!context.userEmail) {
+        throw new Error('Not authenticated');
+      }
+      const taskIndex = tasks.findIndex(task => task.id === id);
+      if (taskIndex === -1) {
         return false;
       }
-
-      // Remove associated comments
-      comments = comments.filter(comment => comment.postId !== id);
-      
-      // Remove post
-      posts.splice(postIndex, 1);
-      
-      // Publish to subscribers
-      pubsub.publish('POST_DELETED', { postDeleted: id });
-      
-      return true;
-    },
-
-    createComment: (_, { postId, content, author }) => {
-      const post = posts.find(p => p.id === postId);
-      if (!post) {
-        throw new Error('Post not found');
-      }
-
-      const newComment = {
-        id: uuidv4(),
-        postId,
-        content,
-        author,
-        createdAt: new Date().toISOString(),
-      };
-      
-      comments.push(newComment);
-      
-      // Publish to subscribers
-      pubsub.publish('COMMENT_ADDED', { commentAdded: newComment });
-      
-      return newComment;
-    },
-
-    deleteComment: (_, { id }) => {
-      const commentIndex = comments.findIndex(comment => comment.id === id);
-      if (commentIndex === -1) {
-        return false;
-      }
-
-      comments.splice(commentIndex, 1);
+      tasks.splice(taskIndex, 1);
+      pubsub.publish(TASK_DELETED, { taskDeleted: id });
       return true;
     },
   },
-
   Subscription: {
-    postAdded: {
-      subscribe: () => pubsub.asyncIterator(['POST_ADDED']),
+    taskAdded: {
+      subscribe: () => pubsub.asyncIterator([TASK_ADDED]),
     },
-    commentAdded: {
-      subscribe: () => pubsub.asyncIterator(['COMMENT_ADDED']),
+    taskUpdated: {
+      subscribe: () => pubsub.asyncIterator([TASK_UPDATED]),
     },
-    postUpdated: {
-      subscribe: () => pubsub.asyncIterator(['POST_UPDATED']),
-    },
-    postDeleted: {
-      subscribe: () => pubsub.asyncIterator(['POST_DELETED']),
+    taskDeleted: {
+      subscribe: () => pubsub.asyncIterator([TASK_DELETED]),
     },
   },
 };
 
+// --- Fungsi startServer yang Diperbarui ---
 async function startServer() {
-  // Create Apollo Server
+  
+  // Buat schema
+  const schema = makeExecutableSchema({ typeDefs, resolvers });
+  
+  // Buat HTTP server
+  const httpServer = http.createServer(app);
+  
+  // Buat WebSocket server
+  const wsServer = new WebSocketServer({
+    server: httpServer,
+    path: '/graphql', // Sesuaikan dengan path endpoint GraphQL Anda
+  });
+
+  // Siapkan server cleanup
+  const serverCleanup = useServer({ 
+    schema,
+    // INI ADALAH PERBAIKAN PENTING UNTUK MASALAH 'GUEST'
+    context: (ctx, msg, args) => {
+      const req = ctx.extra.request;
+      const userEmail = req?.headers['x-user-email'] || '';
+      const userId = req?.headers['x-user-id'] || '';
+      console.log(`[WS Context] User connected: ${userEmail || 'Guest'}`);
+      return { userEmail, userId };
+    },
+  }, wsServer);
+
+  // Buat Apollo Server
   const server = new ApolloServer({
-    typeDefs,
-    resolvers,
+    schema,
     context: ({ req }) => {
-      // Add authentication logic here if needed
-      return { req };
+      // Ini untuk HTTP (Query & Mutation)
+      const userEmail = req.headers['x-user-email'] || '';
+      const userId = req.headers['x-user-id'] || '';
+      return { userEmail, userId };
     },
     plugins: [
+      ApolloServerPluginDrainHttpServer({ httpServer }),
+      {
+        async serverWillStart() {
+          return {
+            async drainServer() {
+              await serverCleanup.dispose();
+            },
+          };
+        },
+      },
       {
         requestDidStart() {
           return {
             willSendResponse(requestContext) {
-              console.log(`GraphQL ${requestContext.request.operationName || 'Anonymous'} operation completed`);
+              console.log(`GraphQL ${requestContext.request.operationName || 'Anonymous'} operation by ${requestContext.context.userEmail || 'Guest'}`);
             },
           };
         },
@@ -230,22 +212,10 @@ async function startServer() {
 
   const PORT = process.env.PORT || 4000;
   
-  const httpServer = app.listen(PORT, () => {
-    console.log(`🚀 GraphQL API Server running on port ${PORT}`);
-    console.log(`🔗 GraphQL endpoint: http://localhost:${PORT}${server.graphqlPath}`);
-    console.log(`📊 GraphQL Playground: http://localhost:${PORT}${server.graphqlPath}`);
-    console.log(`📡 Subscriptions ready`);
-  });
-
-  // Setup subscriptions
-  server.installSubscriptionHandlers(httpServer);
-
-  // Graceful shutdown
-  process.on('SIGTERM', () => {
-    console.log('SIGTERM received, shutting down gracefully');
-    httpServer.close(() => {
-      console.log('Process terminated');
-    });
+  httpServer.listen(PORT, () => {
+    console.log(`噫 GraphQL API Server (Tasks) running on port ${PORT}`);
+    console.log(`迫 GraphQL endpoint: http://localhost:${PORT}${server.graphqlPath}`);
+    console.log(`藤 Subscriptions ready at ws://localhost:${PORT}${server.graphqlPath}`);
   });
 }
 
@@ -256,18 +226,8 @@ app.get('/health', (req, res) => {
     service: 'graphql-api',
     timestamp: new Date().toISOString(),
     data: {
-      posts: posts.length,
-      comments: comments.length
+      tasks: tasks.length
     }
-  });
-});
-
-// Error handling
-app.use((err, req, res, next) => {
-  console.error('GraphQL API Error:', err);
-  res.status(500).json({ 
-    error: 'Internal server error',
-    message: process.env.NODE_ENV === 'development' ? err.message : 'Something went wrong'
   });
 });
 

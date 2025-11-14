@@ -1,74 +1,131 @@
 const express = require('express');
 const { v4: uuidv4 } = require('uuid');
-const { validateUser, validateUserUpdate } = require('../middleware/validation');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const { validateUser, validateLogin } = require('../middleware/validation');
+const fs = require('fs');
 
 const router = express.Router();
 
-// In-memory database (replace with real database in production)
-let users = [
-  {
-    id: '1',
-    name: 'John Doe',
-    email: 'john@example.com',
-    age: 30,
-    role: 'admin',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  },
-  {
-    id: '2',
-    name: 'Jane Smith',
-    email: 'jane@example.com',
-    age: 25,
-    role: 'user',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  }
+// Ambil path dari environment
+const PRIVATE_KEY_PATH = process.env.PRIVATE_KEY_PATH;
+const PUBLIC_KEY_PATH = process.env.PUBLIC_KEY_PATH;
+let JWT_PRIVATE_KEY;
+let JWT_PUBLIC_KEY;
+
+try {
+  // Path ini relatif terhadap WORKDIR container (/app)
+  JWT_PRIVATE_KEY = fs.readFileSync(PRIVATE_KEY_PATH, 'utf8');
+  JWT_PUBLIC_KEY = fs.readFileSync(PUBLIC_KEY_PATH, 'utf8');
+  console.log('Successfully loaded JWT keys from files.');
+} catch (err) {
+  console.error('CRITICAL: Failed to read JWT key files! Check paths and docker volumes.', err);
+  process.exit(1); // Hentikan app jika key tidak bisa dibaca
+};
+
+// --- In-memory database ---
+let users = [];
+let teams = [
+  { id: 't1', name: 'Frontend Team' },
+  { id: 't2', name: 'Backend Team' }
 ];
 
-// GET /api/users - Get all users
-router.get('/', (req, res) => {
-  const { page, limit, role, search } = req.query;
+// --- Rute Autentikasi (Tidak Diproteksi) ---
+
+// GET /api/auth/public-key - Expose public key untuk API Gateway
+router.get('/auth/public-key', (req, res) => {
+  res.status(200).json({ publicKey: JWT_PUBLIC_KEY });
+});
+
+// POST /api/auth/register - Registrasi user baru
+router.post('/auth/register', validateUser, async (req, res) => {
+  const { name, email, age, role = 'user', password } = req.body;
   
-  let filteredUsers = [...users];
-  
-  // Filter by role
-  if (role) {
-    filteredUsers = filteredUsers.filter(user => user.role === role);
-  }
-  
-  // Search by name or email
-  if (search) {
-    filteredUsers = filteredUsers.filter(user => 
-      user.name.toLowerCase().includes(search.toLowerCase()) ||
-      user.email.toLowerCase().includes(search.toLowerCase())
-    );
-  }
-  
-  // If pagination params provided, return paginated response
-  if (page && limit) {
-    const startIndex = (page - 1) * limit;
-    const endIndex = page * limit;
-    const paginatedUsers = filteredUsers.slice(startIndex, endIndex);
-    
-    return res.json({
-      users: paginatedUsers,
-      pagination: {
-        currentPage: parseInt(page),
-        totalPages: Math.ceil(filteredUsers.length / limit),
-        totalUsers: filteredUsers.length,
-        hasNext: endIndex < filteredUsers.length,
-        hasPrev: startIndex > 0
-      }
+  const existingUser = users.find(u => u.email === email);
+  if (existingUser) {
+    return res.status(409).json({
+      error: 'Email already exists',
+      message: 'A user with this email already exists'
     });
   }
+
+  const salt = await bcrypt.genSalt(10);
+  const hashedPassword = await bcrypt.hash(password, salt);
   
-  // Otherwise return all users as simple array
-  res.json(filteredUsers);
+  const newUser = {
+    id: uuidv4(),
+    name,
+    email,
+    age,
+    role,
+    password: hashedPassword,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  
+  users.push(newUser);
+  
+  res.status(201).json({
+    message: 'User registered successfully',
+    user: { id: newUser.id, name: newUser.name, email: newUser.email }
+  });
+});
+
+// POST /api/auth/login - Login user
+router.post('/auth/login', validateLogin, async (req, res) => {
+  const { email, password } = req.body;
+
+  const user = users.find(u => u.email === email);
+  if (!user) {
+    return res.status(401).json({ error: 'Invalid credentials', message: 'User not found' });
+  }
+
+  const isMatch = await bcrypt.compare(password, user.password);
+  if (!isMatch) {
+    return res.status(401).json({ error: 'Invalid credentials', message: 'Invalid password' });
+  }
+
+  const payload = {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role
+  };
+
+  jwt.sign(
+    payload,
+    JWT_PRIVATE_KEY,
+    { expiresIn: '1h', algorithm: 'RS256' },
+    (err, token) => {
+      if (err) throw err;
+      res.json({
+        message: 'Login successful',
+        token: token
+      });
+    }
+  );
+});
+
+// --- Rute yang Diproteksi (Akan diverifikasi oleh Gateway) ---
+
+// GET /api/users - Get all users
+router.get('/users', (req, res) => {
+  const userEmail = req.headers['x-user-email'];
+  console.log(`Request to /api/users by ${userEmail}`);
+
+  const safeUsers = users.map(u => ({
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    age: u.age,
+    role: u.role
+  }));
+  
+  res.json(safeUsers);
 });
 
 // GET /api/users/:id - Get user by ID
-router.get('/:id', (req, res) => {
+router.get('/users/:id', (req, res) => {
   const user = users.find(u => u.id === req.params.id);
   
   if (!user) {
@@ -78,14 +135,29 @@ router.get('/:id', (req, res) => {
     });
   }
   
-  res.json(user);
+  const safeUser = {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    age: user.age,
+    role: user.role
+  };
+  
+  res.json(safeUser);
 });
 
-// POST /api/users - Create new user
-router.post('/', validateUser, (req, res) => {
-  const { name, email, age, role = 'user' } = req.body;
+// GET /api/teams - Get all teams
+router.get('/teams', (req, res) => {
+  const userEmail = req.headers['x-user-email'];
+  console.log(`Request to /api/teams by ${userEmail}`);
+  res.json(teams);
+});
+
+// --- FITUR BARU: Tambah User dari Dalam Dashboard ---
+// POST /api/users - Create new user (Protected by Gateway)
+router.post('/users', validateUser, async (req, res) => {
+  const { name, email, age, role = 'user', password } = req.body;
   
-  // Check if email already exists
   const existingUser = users.find(u => u.email === email);
   if (existingUser) {
     return res.status(409).json({
@@ -93,6 +165,9 @@ router.post('/', validateUser, (req, res) => {
       message: 'A user with this email already exists'
     });
   }
+
+  const salt = await bcrypt.genSalt(10);
+  const hashedPassword = await bcrypt.hash(password, salt);
   
   const newUser = {
     id: uuidv4(),
@@ -100,6 +175,7 @@ router.post('/', validateUser, (req, res) => {
     email,
     age,
     role,
+    password: hashedPassword,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
   };
@@ -108,68 +184,9 @@ router.post('/', validateUser, (req, res) => {
   
   res.status(201).json({
     message: 'User created successfully',
-    user: newUser
+    user: { id: newUser.id, name: newUser.name, email: newUser.email }
   });
 });
 
-// PUT /api/users/:id - Update user
-router.put('/:id', validateUserUpdate, (req, res) => {
-  const userIndex = users.findIndex(u => u.id === req.params.id);
-  
-  if (userIndex === -1) {
-    return res.status(404).json({
-      error: 'User not found',
-      message: `User with ID ${req.params.id} does not exist`
-    });
-  }
-  
-  const { name, email, age, role } = req.body;
-  
-  // Check if email already exists (excluding current user)
-  if (email) {
-    const existingUser = users.find(u => u.email === email && u.id !== req.params.id);
-    if (existingUser) {
-      return res.status(409).json({
-        error: 'Email already exists',
-        message: 'A user with this email already exists'
-      });
-    }
-  }
-  
-  const updatedUser = {
-    ...users[userIndex],
-    ...(name && { name }),
-    ...(email && { email }),
-    ...(age && { age }),
-    ...(role && { role }),
-    updatedAt: new Date().toISOString()
-  };
-  
-  users[userIndex] = updatedUser;
-  
-  res.json({
-    message: 'User updated successfully',
-    user: updatedUser
-  });
-});
-
-// DELETE /api/users/:id - Delete user
-router.delete('/:id', (req, res) => {
-  const userIndex = users.findIndex(u => u.id === req.params.id);
-  
-  if (userIndex === -1) {
-    return res.status(404).json({
-      error: 'User not found',
-      message: `User with ID ${req.params.id} does not exist`
-    });
-  }
-  
-  const deletedUser = users.splice(userIndex, 1)[0];
-  
-  res.json({
-    message: 'User deleted successfully',
-    user: deletedUser
-  });
-});
 
 module.exports = router;

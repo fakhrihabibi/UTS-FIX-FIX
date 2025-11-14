@@ -5,6 +5,8 @@ const rateLimit = require('express-rate-limit');
 const userRoutes = require('./routes/users');
 const { errorHandler } = require('./middleware/errorHandler');
 
+require('dotenv').config();
+
 const app = express();
 const PORT = process.env.PORT || 3001;
 
@@ -33,7 +35,9 @@ app.get('/health', (req, res) => {
 });
 
 // Routes
-app.use('/api/users', userRoutes);
+// Ganti /api/users menjadi /api
+// Rute spesifik (auth dan users) akan ditangani di dalam file users.js
+app.use('/api', userRoutes);
 
 // Error handling middleware
 app.use(errorHandler);
@@ -47,7 +51,7 @@ app.use('*', (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`🚀 REST API Service running on port ${PORT}`);
+  console.log(`🚀 REST API Service (Users & Auth) running on port ${PORT}`);
   console.log(`📋 Health check: http://localhost:${PORT}/health`);
 });
 

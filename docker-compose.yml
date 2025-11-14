@@ -9,9 +9,14 @@ services:
     environment:
       - PORT=3001
       - NODE_ENV=development
+      # Pastikan .env Anda me-refer ke path ini
+      - PRIVATE_KEY_PATH=./keys/id_rsa_priv.pem
+      - PUBLIC_KEY_PATH=./keys/id_rsa_pub.pem
+      - USER_SERVICE_PUBLIC_KEY_URL=http://rest-api:3001/api/auth/public-key
     volumes:
       - ./services/rest-api:/app
       - /app/node_modules
+      - ./keys:/app/keys  # <-- TAMBAHKAN BARIS INI
     networks:
       - microservices-network
 
@@ -39,6 +44,7 @@ services:
       - REST_API_URL=http://rest-api:3001
       - GRAPHQL_API_URL=http://graphql-api:4000
       - NODE_ENV=development
+      - USER_SERVICE_PUBLIC_KEY_URL=http://rest-api:3001/api/auth/public-key
     depends_on:
       - rest-api
       - graphql-api

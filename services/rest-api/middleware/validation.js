@@ -1,22 +1,21 @@
 const Joi = require('joi');
 
-// User validation schema
+// Skema validasi untuk registrasi
 const userSchema = Joi.object({
   name: Joi.string().min(2).max(50).required(),
   email: Joi.string().email().required(),
   age: Joi.number().integer().min(1).max(150).required(),
+  password: Joi.string().min(6).required(), // Tambahkan validasi password
   role: Joi.string().valid('admin', 'user', 'moderator').optional()
 });
 
-// User update validation schema (all fields optional)
-const userUpdateSchema = Joi.object({
-  name: Joi.string().min(2).max(50).optional(),
-  email: Joi.string().email().optional(),
-  age: Joi.number().integer().min(1).max(150).optional(),
-  role: Joi.string().valid('admin', 'user', 'moderator').optional()
-}).min(1); // At least one field must be provided
+// Skema validasi untuk login
+const loginSchema = Joi.object({
+  email: Joi.string().email().required(),
+  password: Joi.string().required()
+});
 
-// Validation middleware for creating users
+// Middleware validasi untuk registrasi
 const validateUser = (req, res, next) => {
   const { error } = userSchema.validate(req.body);
   
@@ -31,9 +30,9 @@ const validateUser = (req, res, next) => {
   next();
 };
 
-// Validation middleware for updating users
-const validateUserUpdate = (req, res, next) => {
-  const { error } = userUpdateSchema.validate(req.body);
+// Middleware validasi untuk login
+const validateLogin = (req, res, next) => {
+  const { error } = loginSchema.validate(req.body);
   
   if (error) {
     return res.status(400).json({
@@ -48,5 +47,6 @@ const validateUserUpdate = (req, res, next) => {
 
 module.exports = {
   validateUser,
-  validateUserUpdate
+  validateLogin
+  // Hapus validateUserUpdate
 };
