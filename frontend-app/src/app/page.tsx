@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, gql, useSubscription } from '@apollo/client';
-import { authApi, userApi } from '@/lib/api';
+import { authApi, userApi, RegisterData } from '@/lib/api';
 
 // --- GraphQL queries ---
 const GET_TASKS = gql`
@@ -27,6 +27,16 @@ const CREATE_TASK = gql`
       status
       authorEmail
       createdAt
+    }
+  }
+`;
+
+// --- BARU: Mutasi untuk update status ---
+const UPDATE_TASK_STATUS = gql`
+  mutation UpdateTaskStatus($id: ID!, $status: TaskStatus!) {
+    updateTaskStatus(id: $id, status: $status) {
+      id
+      status
     }
   }
 `;
@@ -56,7 +66,6 @@ export default function Home() {
   const [registerForm, setRegisterForm] = useState({ name: '', email: '', age: '', password: '' });
   const [loginForm, setLoginForm] = useState({ email: '', password: '' });
   const [newTask, setNewTask] = useState({ title: '', description: '' });
-  // FITUR BARU: State untuk form "Add User" di dashboard
   const [internalUser, setInternalUser] = useState({ name: '', email: '', age: '', password: '' });
 
 
@@ -65,6 +74,8 @@ export default function Home() {
     skip: !isLoggedIn, 
   });
   const [createTask] = useMutation(CREATE_TASK);
+  // --- BARU: Inisialisasi hook mutasi status ---
+  const [updateTaskStatus] = useMutation(UPDATE_TASK_STATUS);
 
   // --- Notifikasi Real-time (Tasks) ---
   useSubscription(TASK_ADDED_SUBSCRIPTION, {
@@ -90,10 +101,9 @@ export default function Home() {
   useEffect(() => {
     if (isLoggedIn) {
       fetchUsers();
-      // Pastikan task juga di-refetch saat login
       refetchTasks();
     }
-  }, [isLoggedIn, refetchTasks]);
+  }, [isLoggedIn, refetchTasks]); 
 
   const fetchUsers = async () => {
     try {
@@ -177,21 +187,35 @@ export default function Home() {
     }
   };
 
-  // --- FITUR BARU: Handler untuk form "Add User" di dashboard ---
   const handleCreateUserInside = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await userApi.createUserInside({
+      const userData: RegisterData = {
         ...internalUser,
         age: parseInt(internalUser.age)
-      });
-      setInternalUser({ name: '', email: '', age: '', password: '' }); // Kosongkan form
-      fetchUsers(); // Refresh daftar user
+      };
+      await userApi.createUserInside(userData);
+      setInternalUser({ name: '', email: '', age: '', password: '' }); 
+      fetchUsers(); 
     } catch (error: any) {
       console.error('Error creating user inside:', error);
       alert(error.response?.data?.message || 'Failed to create user');
     }
   };
+
+  // --- BARU: Handler untuk mengubah status ---
+  const handleStatusChange = async (e: React.ChangeEvent<HTMLSelectElement>, id: string) => {
+    const newStatus = e.target.value;
+    try {
+      await updateTaskStatus({
+        variables: { id, status: newStatus },
+      });
+      refetchTasks(); // Refresh daftar task untuk menampilkan status baru
+    } catch (error) {
+      console.error('Error updating task status:', error);
+    }
+  };
+
 
   // --- JSX (Tampilan) ---
   return (
@@ -214,48 +238,23 @@ export default function Home() {
         
         {/* --- Tampilan AUTH (Login/Register) --- */}
         {!isLoggedIn ? (
+          // ... (Kode form login/register Anda tidak berubah)
           <div className="max-w-md mx-auto"> 
             {isRegistering ? (
               <div className="bg-white shadow rounded-lg p-6">
                 <h2 className="text-2xl font-bold text-gray-900 mb-6 text-center">Register New User</h2>
                 <form onSubmit={handleRegister} className="mb-6">
                   <div className="grid grid-cols-1 gap-4">
-                    <input
-                      type="text"
-                      placeholder="Name"
-                      value={registerForm.name}
-                      onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
-                      className="border rounded-md px-3 py-2" required
-                    />
-                    <input
-                      type="email"
-                      placeholder="Email"
-                      value={registerForm.email}
-                      onChange={(e) => setRegisterForm({ ...registerForm, email: e.target.value })}
-                      className="border rounded-md px-3 py-2" required
-                    />
-                    <input
-                      type="number"
-                      placeholder="Age"
-                      value={registerForm.age}
-                      onChange={(e) => setRegisterForm({ ...registerForm, age: e.target.value })}
-                      className="border rounded-md px-3 py-2" min="1" max="150" required
-                    />
-                    <input
-                      type="password"
-                      placeholder="Password (min 6 chars)"
-                      value={registerForm.password}
-                      onChange={(e) => setRegisterForm({ ...registerForm, password: e.target.value })}
-                      className="border rounded-md px-3 py-2" required
-                    />
+                    <input type="text" placeholder="Name" value={registerForm.name} onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })} className="border rounded-md px-3 py-2" required />
+                    <input type="email" placeholder="Email" value={registerForm.email} onChange={(e) => setRegisterForm({ ...registerForm, email: e.target.value })} className="border rounded-md px-3 py-2" required />
+                    <input type="number" placeholder="Age" value={registerForm.age} onChange={(e) => setRegisterForm({ ...registerForm, age: e.target.value })} className="border rounded-md px-3 py-2" min="1" max="150" required />
+                    <input type="password" placeholder="Password (min 6 chars)" value={registerForm.password} onChange={(e) => setRegisterForm({ ...registerForm, password: e.target.value })} className="border rounded-md px-3 py-2" required />
                     <button type="submit" className="bg-blue-500 text-white px-4 py-2 rounded-md hover:bg-blue-600">
                       Register
                     </button>
                   </div>
                 </form>
-                {authError && (
-                  <p className="text-red-500 text-center mt-4">{authError}</p>
-                )}
+                {authError && (<p className="text-red-500 text-center mt-4">{authError}</p>)}
                 <p className="text-center mt-4 text-sm">
                   Already have an account?{' '}
                   <button onClick={() => { setIsRegistering(false); setAuthError(null); }} className="text-blue-500 hover:underline">
@@ -268,28 +267,14 @@ export default function Home() {
                 <h2 className="text-2xl font-bold text-gray-900 mb-6 text-center">Login</h2>
                 <form onSubmit={handleLogin} className="mb-6">
                   <div className="grid grid-cols-1 gap-4">
-                    <input
-                      type="email"
-                      placeholder="Email"
-                      value={loginForm.email}
-                      onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
-                      className="border rounded-md px-3 py-2" required
-                    />
-                    <input
-                      type="password"
-                      placeholder="Password"
-                      value={loginForm.password}
-                      onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-                      className="border rounded-md px-3 py-2" required
-                    />
+                    <input type="email" placeholder="Email" value={loginForm.email} onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })} className="border rounded-md px-3 py-2" required />
+                    <input type="password" placeholder="Password" value={loginForm.password} onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })} className="border rounded-md px-3 py-2" required />
                     <button type="submit" className="bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600">
                       Login
                     </button>
                   </div>
                 </form>
-                {authError && (
-                  <p className="text-red-500 text-center mt-4">{authError}</p>
-                )}
+                {authError && (<p className="text-red-500 text-center mt-4">{authError}</p>)}
                 <p className="text-center mt-4 text-sm">
                   Don't have an account?{' '}
                   <button onClick={() => { setIsRegistering(true); setAuthError(null); }} className="text-blue-500 hover:underline">
@@ -307,7 +292,7 @@ export default function Home() {
             <div className="bg-white shadow rounded-lg p-6">
               <h2 className="text-2xl font-bold text-gray-900 mb-6">Users (REST API)</h2>
 
-              {/* --- FITUR BARU: Form Tambah User --- */}
+              {/* Form Tambah User */}
               <form onSubmit={handleCreateUserInside} className="mb-6 p-4 border rounded-md bg-gray-50">
                 <h3 className="font-semibold mb-3">Add New User</h3>
                 <div className="grid grid-cols-1 gap-4">
@@ -320,7 +305,6 @@ export default function Home() {
                   </button>
                 </div>
               </form>
-              {/* --------------------------- */}
 
               {/* Daftar User */}
               {loading ? (
@@ -346,19 +330,8 @@ export default function Home() {
               
               <form onSubmit={handleCreateTask} className="mb-6">
                 <div className="grid grid-cols-1 gap-4">
-                  <input
-                    type="text"
-                    placeholder="Task Title"
-                    value={newTask.title}
-                    onChange={(e) => setNewTask({ ...newTask, title: e.target.value })}
-                    className="border rounded-md px-3 py-2" required
-                  />
-                  <textarea
-                    placeholder="Task Description"
-                    value={newTask.description}
-                    onChange={(e) => setNewTask({ ...newTask, description: e.target.value })}
-                    className="border rounded-md px-3 py-2 h-24" required
-                  />
+                  <input type="text" placeholder="Task Title" value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} className="border rounded-md px-3 py-2" required />
+                  <textarea placeholder="Task Description" value={newTask.description} onChange={(e) => setNewTask({ ...newTask, description: e.target.value })} className="border rounded-md px-3 py-2 h-24" required />
                   <button type="submit" className="bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600">
                     Add Task
                   </button>
@@ -375,13 +348,23 @@ export default function Home() {
                       <p className="text-gray-600 mt-2">{task.description}</p>
                       <div className="flex justify-between items-center mt-3 text-sm">
                         <span className="text-gray-500">By: {task.authorEmail}</span>
-                        <span className={`px-2 py-0.5 rounded text-xs font-medium ${
-                          task.status === 'COMPLETED' ? 'bg-green-100 text-green-800' :
-                          task.status === 'IN_PROGRESS' ? 'bg-yellow-100 text-yellow-800' :
-                          'bg-gray-100 text-gray-800'
-                        }`}>
-                          {task.status}
-                        </span>
+                        
+                        {/* --- PERUBAHAN TAMPILAN STATUS (Dropdown) --- */}
+                        <select 
+                          value={task.status} 
+                          onChange={(e) => handleStatusChange(e, task.id)}
+                          className={`px-2 py-0.5 rounded text-xs font-medium border-gray-300 ${
+                            task.status === 'COMPLETED' ? 'bg-green-100 text-green-800 border-green-200' :
+                            task.status === 'IN_PROGRESS' ? 'bg-yellow-100 text-yellow-800 border-yellow-200' :
+                            'bg-gray-100 text-gray-800 border-gray-200'
+                          }`}
+                        >
+                          <option value="PENDING">Pending</option>
+                          <option value="IN_PROGRESS">In Progress</option>
+                          <option value="COMPLETED">Completed</option>
+                        </select>
+                        {/* -------------------------------------- */}
+
                       </div>
                     </div>
                   ))}

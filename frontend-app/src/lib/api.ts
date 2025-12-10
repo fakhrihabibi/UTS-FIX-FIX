@@ -25,13 +25,15 @@ apiClient.interceptors.request.use(
   }
 );
 
+// --- PERBAIKAN DI SINI ---
 // Tipe data untuk register (sesuaikan dengan middleware Joi)
-type RegisterData = {
+export type RegisterData = {
   name: string;
   email: string;
   age: number;
   password: string;
 };
+// -------------------------
 
 // Tipe data untuk login
 type LoginData = {
